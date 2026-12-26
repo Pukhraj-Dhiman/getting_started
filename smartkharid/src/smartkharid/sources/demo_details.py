@@ -12,8 +12,10 @@ def _specs(*sections: tuple[str, list[tuple[str, str]]]) -> tuple[SpecSection, .
 
 
 def _reviews(*items: tuple[float, str, str]) -> tuple[Review, ...]:
+    stores = ("Flipkart", "Amazon", "Meesho")  # reviews are gathered from several platforms
     return tuple(
-        Review(text=text, rating=rating, title=title, author="Sample review") for rating, title, text in items
+        Review(text=text, rating=rating, title=title, author="Sample review", source=stores[i % len(stores)])
+        for i, (rating, title, text) in enumerate(items)
     )
 
 

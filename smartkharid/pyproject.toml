@@ -1,6 +1,6 @@
 [project]
 name = "smartkharid"
-version = "0.1.0"
+version = "0.2.0"
 description = "Compare a product's price, reviews and delivery across online stores and get told where to buy it."
 readme = "README.md"
 requires-python = ">=3.10"

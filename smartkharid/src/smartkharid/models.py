@@ -18,7 +18,13 @@ class Offer:
     rating: float | None = None  # customer rating on a 0-5 scale
     review_count: int = 0
     delivery_days: int | None = None
-    store_rating: float | None = None  # seller / store trust on a 0-5 scale
+    store_rating: float | None = None  # the platform itself (Amazon, Meesho, ...), 0-5
+    seller: str = ""  # who sells it on that platform; empty when the source does not say
+    seller_rating: float | None = None  # that seller's own rating, 0-5
+    courier: str = ""  # delivery company, when the source names it
+    mrp: float | None = None  # list price before discount
+    coupon: str = ""  # coupon or bank offer text; conditional, so never taken off the price
+    perks: tuple[str, ...] = ()  # e.g. "Cash on Delivery", "7-day replacement"
     in_stock: bool = True
     source: str = ""  # name of the data source that produced this offer
     image_url: str | None = None
@@ -29,6 +35,19 @@ class Offer:
     def total_price(self) -> float:
         """What the buyer actually pays: item price plus shipping."""
         return self.price + self.shipping
+
+    @property
+    def discount_percent(self) -> int:
+        """Whole percent below MRP, 0 when there is no (believable) MRP."""
+        if not self.mrp or self.mrp <= self.price:
+            return 0
+        return round(100 * (self.mrp - self.price) / self.mrp)
+
+    @property
+    def trust_rating(self) -> float | None:
+        """Seller and platform rating averaged; whichever is known when only one is."""
+        known = [r for r in (self.seller_rating, self.store_rating) if r is not None]
+        return sum(known) / len(known) if known else None
 
 
 @dataclass(frozen=True)
@@ -62,6 +81,7 @@ class ProductDetails:
     rating_breakdown: tuple[tuple[int, int], ...] = ()  # (stars, number of ratings), 5 stars first
     reviews: tuple[Review, ...] = ()
     price_range: str = ""
+    store_offers: tuple[Offer, ...] = ()  # more stores selling exactly this product
     source: str = ""  # who provided the details
     note: str = ""  # e.g. why only basic details are shown
 
@@ -117,3 +137,4 @@ class Comparison:
     reasons: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)  # source name -> error message
     filtered_out: int = 0  # listings dropped as accessories / different variants
+    other_sellers: dict[str, list[Offer]] = field(default_factory=dict)  # store -> its other listings

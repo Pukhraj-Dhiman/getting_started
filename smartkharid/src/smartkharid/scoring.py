@@ -8,7 +8,7 @@ Every offer gets four sub-scores between 0 and 1:
              3 reviews is worth less than a 4.4 from 10,000). Uses a Bayesian average
              that pulls ratings with few reviews towards a neutral 3.5.
 * delivery - 1.0 for next-day delivery, falling to 0 at 8+ days. Unknown -> 0.5.
-* trust    - the store/seller rating, if the source provides one. Unknown -> 0.5.
+* trust    - seller rating averaged with the platform's own rating. Unknown -> 0.5.
 
 The overall score (0-100) is the weighted sum using the buyer's priorities.
 """
@@ -30,6 +30,7 @@ BADGE_RECOMMENDED = "Recommended"
 BADGE_CHEAPEST = "Cheapest"
 BADGE_TOP_RATED = "Top rated"
 BADGE_FASTEST = "Fastest delivery"
+BADGE_TRUSTED = "Best seller rating"
 BADGE_OUT_OF_STOCK = "Out of stock"
 
 
@@ -61,10 +62,10 @@ def delivery_score(days: int | None) -> float:
     return _clamp(1 - (max(days, 1) - 1) / 7)
 
 
-def trust_score(store_rating: float | None) -> float:
-    if store_rating is None:
+def trust_score(trust_rating: float | None) -> float:
+    if trust_rating is None:
         return NEUTRAL
-    return _clamp((store_rating - 2.5) / 2.5)
+    return _clamp((trust_rating - 2.5) / 2.5)
 
 
 def score_offers(offers: list[Offer], weights: Weights) -> list[ScoredOffer]:
@@ -80,7 +81,7 @@ def score_offers(offers: list[Offer], weights: Weights) -> list[ScoredOffer]:
         p = price_score(o.total_price, cheapest)
         r = review_score(o.rating, o.review_count)
         d = delivery_score(o.delivery_days)
-        t = trust_score(o.store_rating)
+        t = trust_score(o.trust_rating)
         total = 100 * (w.price * p + w.reviews * r + w.delivery * d + w.trust * t)
         scored.append(
             ScoredOffer(
@@ -110,6 +111,7 @@ def _with_badges(scored: list[ScoredOffer]) -> list[ScoredOffer]:
         (s.offer.delivery_days for s in in_stock if s.offer.delivery_days is not None),
         default=None,
     )
+    best_seller = max((s.offer.seller_rating for s in in_stock if s.offer.seller_rating), default=None)
     result = []
     for i, s in enumerate(scored):
         o = s.offer
@@ -125,6 +127,8 @@ def _with_badges(scored: list[ScoredOffer]) -> list[ScoredOffer]:
                 badges.append(BADGE_TOP_RATED)
             if fastest is not None and o.delivery_days == fastest and len(in_stock) > 1:
                 badges.append(BADGE_FASTEST)
+            if best_seller is not None and o.seller_rating == best_seller and len(in_stock) > 1:
+                badges.append(BADGE_TRUSTED)
         result.append(replace(s, badges=tuple(badges)))
     return result
 
@@ -143,8 +147,11 @@ def _tradeoff(best: ScoredOffer, cheapest: ScoredOffer) -> str | None:
         why.append(f"weaker reviews ({_rating_text(c)})")
     if best.delivery_score - cheapest.delivery_score > 0.05 and c.delivery_days is not None:
         why.append(f"slower delivery ({c.delivery_days} days)")
-    if best.trust_score - cheapest.trust_score > 0.05 and c.store_rating is not None:
-        why.append(f"a lower store rating ({c.store_rating:.1f}/5)")
+    if best.trust_score - cheapest.trust_score > 0.05:
+        if c.seller_rating is not None:
+            why.append(f"a lower rated seller ({c.seller_rating:.1f}/5)")
+        elif c.store_rating is not None:
+            why.append(f"a lower store rating ({c.store_rating:.1f}/5)")
     if not why:
         return None
     listed = ", ".join(why[:-1]) + " and " + why[-1] if len(why) > 1 else why[0]
@@ -173,8 +180,9 @@ def explain(ranked: list[ScoredOffer]) -> list[str]:
             )
         else:
             extra = o.total_price - cheapest.offer.total_price
+            only = "Only " if extra <= 0.02 * cheapest.offer.total_price else ""
             reasons.append(
-                f"Only {format_money(extra, cur)} more than the cheapest store "
+                f"{only}{format_money(extra, cur)} more than the cheapest store "
                 f"({cheapest.offer.store}, {format_money(cheapest.offer.total_price, cur)})."
             )
             # If the cheapest store lost, say why: that is the trade-off buyers care about.
@@ -197,6 +205,30 @@ def explain(ranked: list[ScoredOffer]) -> list[str]:
         )
     if o.shipping > 0:
         reasons.append(f"Price includes {format_money(o.shipping, cur)} shipping.")
-    if o.store_rating is not None:
+    if o.seller_rating is not None:
+        reasons.append(f"Seller {o.seller or 'on ' + o.store} is rated {o.seller_rating:.1f}/5.")
+    elif o.store_rating is not None:
         reasons.append(f"Store rating {o.store_rating:.1f}/5.")
     return reasons
+
+
+SORTS: dict[str, str] = {
+    "best": "Best match",
+    "price": "Lowest price",
+    "delivery": "Fastest delivery",
+    "rating": "Product rating",
+    "seller": "Seller rating",
+}
+
+
+def sort_offers(ranked: list[ScoredOffer], by: str) -> list[ScoredOffer]:
+    """`ranked` reordered for display. Out-of-stock stays last, unknown values go after known ones."""
+    keys = {
+        "price": lambda s: s.offer.total_price,
+        "delivery": lambda s: (s.offer.delivery_days is None, s.offer.delivery_days or 0),
+        "rating": lambda s: (s.adjusted_rating is None, -(s.adjusted_rating or 0)),
+        "seller": lambda s: (s.offer.seller_rating is None, -(s.offer.seller_rating or 0)),
+    }
+    if by not in keys:
+        return list(ranked)
+    return sorted(ranked, key=lambda s: (not s.offer.in_stock, keys[by](s)))

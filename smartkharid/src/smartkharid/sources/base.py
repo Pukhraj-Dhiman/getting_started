@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Protocol
 from urllib.parse import quote_plus
 
@@ -33,6 +34,7 @@ _STORE_SEARCH = {
     "tata cliq": "https://www.tatacliq.com/search/?searchCategory=all&text={q}",
     "jiomart": "https://www.jiomart.com/search/{q}",
     "ajio": "https://www.ajio.com/search/?text={q}",
+    "meesho": "https://www.meesho.com/search?q={q}",
 }
 _STORE_DOMAINS = {
     "reliance digital": "reliancedigital.in",
@@ -41,9 +43,28 @@ _STORE_DOMAINS = {
 }
 
 
+# The delivery company each platform mostly uses. Platforms do not announce the courier of a
+# listing before the order is placed, so the app shows this as "usually", never as a fact.
+_USUAL_COURIER = {
+    "amazon": "Amazon Transportation Services",
+    "flipkart": "Ekart",
+    "meesho": "Valmo",
+    "myntra": "Ekart",
+}
+
+
+def store_key(store: str) -> str:
+    """'Amazon.in' and 'amazon' are the same platform."""
+    return re.sub(r"\.(com|in|co\.in|co\.uk)$", "", store.strip().casefold())
+
+
+def usual_courier(store: str) -> str:
+    return _USUAL_COURIER.get(store_key(store), "")
+
+
 def store_search_url(store: str, query: str) -> str:
     """Best URL to find `query` on `store` (falls back to a site-restricted web search)."""
-    key = store.lower()
+    key = store_key(store)
     if key in _STORE_SEARCH:
         return _STORE_SEARCH[key].format(q=quote_plus(query))
     domain = _STORE_DOMAINS.get(key)

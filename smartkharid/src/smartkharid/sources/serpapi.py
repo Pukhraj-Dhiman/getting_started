@@ -7,9 +7,12 @@ whose pages change often and whose terms usually forbid scraping.
 
 Full product details (photos, description, specifications, reviews) come from SerpApi's
 Google Immersive Product engine, using the `immersive_product_page_token` of the chosen
-listing. That costs one more search, so it can be switched off in Settings. Its response
-layout is only partly documented, so `parse_product_results` accepts several shapes and the
-app falls back to details taken from the listings when it gets nothing usable.
+listing. That costs one more search, so it can be switched off in Settings. The same reply
+lists up to 13 stores selling exactly that product, with direct links, shipping, MRP and
+coupons; `parse_stores` turns them into extra offers.
+
+What Google Shopping does not have: seller ratings and the delivery company. A seller's name
+is only known when Google writes the store as "Walmart - Kiss Electronics".
 
 You need your own SerpApi key (the free plan includes a small monthly quota).
 """
@@ -113,13 +116,16 @@ class SerpApiShoppingSource:
         if not token:
             return basic
         try:
-            data = await self._get({"engine": "google_immersive_product", "page_token": token})
+            data = await self._get(
+                {"engine": "google_immersive_product", "page_token": token, "more_stores": "true"}
+            )
         except SourceError as e:
             return replace(basic, note=f"Full details unavailable: {e}")
-        full = parse_product_results((data or {}).get("product_results"), self.name)
+        results = (data or {}).get("product_results")
+        full = parse_product_results(results, self.name)
         if full is None:
             return replace(basic, note="Google has no extra details for this product.")
-        return merge(full, basic)
+        return merge(replace(full, store_offers=parse_stores(results, mine[0].currency)), basic)
 
 
 def parse_item(item: dict, default_currency: str = "INR", today: date | None = None) -> Offer | None:
@@ -138,7 +144,8 @@ def parse_item(item: dict, default_currency: str = "INR", today: date | None = N
     )
     shipping, days = parse_delivery(delivery_text, today)
     url = item.get("link") or item.get("product_link") or ""
-    store = re.sub(r"\s*&\s*more$", "", str(item.get("source") or "Unknown store")).strip()
+    store, seller = split_seller(str(item.get("source") or ""))
+    mrp = _to_float(item.get("extracted_old_price"))
     highlights = tuple(
         x for x in (_text(e) for e in item.get("extensions") or []) if x and not _OFFER_NOISE.search(x)
     )
@@ -154,12 +161,58 @@ def parse_item(item: dict, default_currency: str = "INR", today: date | None = N
         rating=_to_float(item.get("rating")),
         review_count=_to_int(item.get("reviews")) or 0,
         delivery_days=days,
+        seller=seller,
+        mrp=mrp if mrp and mrp > price else None,
         in_stock="out of stock" not in delivery_text.lower(),
         source=SOURCE_TAG,
         image_url=image,
         highlights=highlights,
         details_token=item.get("immersive_product_page_token") or None,
     )
+
+
+def split_seller(name: str) -> tuple[str, str]:
+    """'eBay - sarahcell' -> ('eBay', 'sarahcell'); 'Croma & more' -> ('Croma', '')."""
+    name = re.sub(r"\s*&\s*more$", "", name).strip()
+    store, _, seller = name.partition(" - ")
+    if seller.strip().casefold() in ("seller", "retailer"):
+        seller = "Third-party seller"  # Google knows it is not the platform itself, but not who
+    return store.strip() or "Unknown store", seller.strip()
+
+
+def parse_stores(pr: dict, default_currency: str = "INR", today: date | None = None) -> tuple[Offer, ...]:
+    """The `stores` of a google_immersive_product reply as offers."""
+    offers = []
+    for item in pr.get("stores") or []:
+        if not isinstance(item, dict) or item.get("monthly_payment_duration"):
+            continue  # the price of an instalment plan is one month's payment
+        price = _to_float(item.get("extracted_price")) or parse_price(_text(item.get("price")))
+        if not price:
+            continue
+        facts = [t for t in (_text(x) for x in item.get("details_and_offers") or []) if t]
+        shipping, days = parse_delivery(" ".join(facts), today)
+        store, seller = split_seller(_text(item.get("name")))
+        mrp = _to_float(item.get("extracted_original_price"))
+        offers.append(
+            Offer(
+                store=store,
+                title=_text(item.get("title")),
+                price=price,
+                url=_text(item.get("link")),
+                currency=currency_of(_text(item.get("price"))) or default_currency,
+                shipping=_to_float(item.get("shipping_extracted")) or shipping,
+                rating=_to_float(item.get("rating")),
+                review_count=_to_int(item.get("reviews")) or 0,
+                delivery_days=days,
+                seller=seller,
+                mrp=mrp if mrp and mrp > price else None,
+                coupon=f"Coupon {code}" if (code := _text(item.get("coupon"))) else "",
+                perks=tuple(f for f in facts if not re.search(r"deliver|stock", f, re.IGNORECASE)),
+                in_stock=not re.search(r"out of stock", " ".join(facts), re.IGNORECASE),
+                source=SOURCE_TAG,
+            )
+        )
+    return tuple(offers)
 
 
 def _to_float(value) -> float | None:
@@ -191,9 +244,12 @@ def currency_of(price_text: str) -> str | None:
 
 def parse_delivery(text: str, today: date | None = None) -> tuple[float, int | None]:
     """Extract (shipping cost, delivery days) from text like '₹40 delivery by Fri'."""
-    t = text.lower()
+    # "14-day returns" and "7 days replacement" are not delivery times.
+    t = re.sub(r"\d+[\s-]*days?\s+(?:free\s+)?(?:returns?|replacement|exchange|refund)", " ", text.lower())
     shipping = 0.0
-    m = re.search(r"(?:₹|rs\.?|\$|€|£)\s*([\d,]+(?:\.\d+)?)\s*(?:delivery|shipping)", t)
+    money = r"(?:₹|rs\.?|\$|€|£)\s*([\d,]+(?:\.\d+)?)"
+    # "₹40 delivery" or "Get it today (₹40)"
+    m = re.search(money + r"\s*(?:delivery|shipping)", t) or re.search(r"get it [^(]*\(" + money + r"\)", t)
     if m and "free" not in t:
         shipping = float(m.group(1).replace(",", ""))
 
@@ -205,7 +261,7 @@ def parse_delivery(text: str, today: date | None = None) -> tuple[float, int | N
     elif m := re.search(r"(\d+)(?:\s*(?:-|to)\s*(\d+))?\s*(?:business\s+)?days?", t):
         days = int(m.group(2) or m.group(1))
     elif m := re.search(r"\bby\s+(mon|tue|wed|thu|fri|sat|sun)", t):
-        weekday = (today or date.today()).weekday()
+        weekday = (today or date.today()).weekday()  # noqa: DTZ011 -- local day
         days = (_WEEKDAYS.index(m.group(1)) - weekday) % 7 or 7
     return shipping, days
 

@@ -28,6 +28,9 @@ async def test_demo_iphone_end_to_end():
     assert c.filtered_out == 3  # the case, the Plus model and the 256GB variant
     assert c.recommended.offer.store == "Flipkart"
     assert c.ranked[-1].offer.store == "JioMart"  # out of stock goes last
+    assert "Meesho" in stores
+    assert [o.seller for o in c.other_sellers["Amazon"]] == ["Demo Gadget Store"]
+    assert all(s.offer.seller and s.offer.seller_rating and s.offer.courier for s in c.ranked)
     assert c.reasons
 
 

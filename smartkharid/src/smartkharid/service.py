@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .matching import filter_matching
 from .models import Comparison, Offer, ProductDetails, Weights
 from .scoring import explain, score_offers
-from .sources import Source
+from .sources import Source, store_key
 
 
 @dataclass
@@ -43,10 +43,14 @@ def compare(
     """
     matched, dropped = filter_matching(query, offers)
 
-    # A store can list the product several times (different sellers); keep its best one.
+    # A store can list the product several times (different sellers); rank its best one and
+    # keep the rest as "other sellers".
     best_per_store: dict[str, Offer] = {}
+    others: dict[str, list[Offer]] = {}
     for scored in score_offers(matched, weights):
-        best_per_store.setdefault(scored.offer.store.casefold(), scored.offer)
+        best = best_per_store.setdefault(store_key(scored.offer.store), scored.offer)
+        if best is not scored.offer:
+            others.setdefault(best.store, []).append(scored.offer)
 
     ranked = score_offers(list(best_per_store.values()), weights)
     recommended = ranked[0] if ranked and ranked[0].offer.in_stock else None
@@ -57,7 +61,41 @@ def compare(
         reasons=explain(ranked) if ranked else [],
         errors=dict(errors or {}),
         filtered_out=dropped,
+        other_sellers=others,
     )
+
+
+def merge_offers(offers: list[Offer], extra: tuple[Offer, ...]) -> list[Offer]:
+    """Add the stores found with the product details to the ones found by the search.
+
+    The same listing often shows up in both. It is recognised by platform and near-equal price,
+    and then only enriched (direct link, shipping, MRP, coupon, ...), not listed twice.
+    """
+    merged = list(offers)
+    for new in extra:
+        for i, old in enumerate(merged):
+            same_seller = not old.seller or not new.seller or old.seller.casefold() == new.seller.casefold()
+            if (
+                store_key(old.store) == store_key(new.store)
+                and same_seller
+                and abs(old.price - new.price) <= 0.01 * old.price
+            ):
+                merged[i] = replace(
+                    old,
+                    url=new.url or old.url,
+                    shipping=new.shipping or old.shipping,
+                    delivery_days=old.delivery_days if old.delivery_days is not None else new.delivery_days,
+                    rating=old.rating if old.rating is not None else new.rating,
+                    review_count=old.review_count or new.review_count,
+                    seller=old.seller or new.seller,
+                    mrp=old.mrp or new.mrp,
+                    coupon=old.coupon or new.coupon,
+                    perks=old.perks or new.perks,
+                )
+                break
+        else:
+            merged.append(new)
+    return merged
 
 
 async def fetch_details(

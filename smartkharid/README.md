@@ -12,20 +12,27 @@ on your priorities, and recommends one store with plain-language reasons.
 One Python codebase runs on **Android, iOS, Windows, macOS** (plus Linux and web), built with
 [Flet](https://flet.dev), which uses Flutter underneath.
 
-| Phone | Desktop |
-|---|---|
-| <img src="docs/mobile.png" width="300"> | <img src="docs/desktop.png" width="520"> |
+| Recommendation and stores | All platforms side by side | Desktop |
+|---|---|---|
+| <img src="docs/mobile.png" width="240"> | <img src="docs/table.png" width="240"> | <img src="docs/desktop.png" width="380"> |
 
 ## Features
 
-- **Search once, compare every store**: price + shipping, customer rating, number of reviews,
-  delivery time, store rating, stock.
+- **Search once, compare every platform** (Amazon, Flipkart, Meesho, Croma, ...): price + shipping,
+  MRP and discount, delivery time, **delivery company**, product rating and reviews, **seller and
+  seller rating**, platform rating, coupons, returns and payment terms, stock.
+- **Cards or table**: one card per platform, or every platform side by side with the best value of
+  each row marked. Sort by price, delivery, product rating or seller rating.
+- **Other sellers**: when a platform has the product from several sellers, all of them are listed.
+- **Watchlist**: save a product with an optional target price. The app keeps its price history on the
+  device and shows "₹1,000 cheaper than last time" or "Target reached!".
+- **Share** the whole comparison as text on WhatsApp, SMS or email. **Recent searches** are one tap away.
 - **Same product only**: phone covers, screen guards, the "Pro/Plus" model, or the 256 GB variant
   when you searched 128 GB are filtered out automatically, so you never compare apples to cases.
 - **Recommendation with reasons**, for example: *"Only ₹410 more than the cheapest store
   (Vijay Sales). Vijay Sales is cheaper but has weaker reviews (4.0 stars from 38 reviews), slower
   delivery (5 days) and a lower store rating."*
-- **Your priorities**: sliders for Price / Reviews / Delivery / Store trust, plus presets
+- **Your priorities**: sliders for Price / Reviews / Delivery / Seller trust, plus presets
   (Balanced, Lowest price, Best quality, Fast delivery). Results re-rank instantly.
 - **Full product details** next to the prices: photos, brand, description, key highlights,
   specifications, rating breakdown and customer reviews.
@@ -42,7 +49,7 @@ Every store's offer gets four scores from 0 to 100:
 | **Price** | Cheapest total (price + shipping) = 100. Each 1% costlier loses 3 points (10% costlier = 70). |
 | **Reviews** | Rating corrected for review count with a Bayesian average: 5.0 from 3 reviews counts for less than 4.4 from 10,000 reviews. |
 | **Delivery** | Next day = 100, falling to 0 at 8+ days. Unknown = 50. |
-| **Store trust** | Seller/store rating when available. Unknown = 50. |
+| **Seller trust** | Seller rating averaged with the platform's own rating, using whichever is available. Unknown = 50. |
 
 Final score = weighted average using your priority sliders. Out-of-stock offers are shown but never
 recommended. If a store lists the product several times (different sellers), only its best listing
@@ -77,7 +84,8 @@ For real prices of any product:
    your country.
 
 Each **Compare** uses 1 SerpApi search for the prices, plus 1 more for the full product details
-(photos, description, specifications, reviews). To save searches, turn off **Full product details**
+(photos, description, specifications, reviews). The second search also finds up to 13 more stores
+selling the same product, with direct links, shipping cost and coupons. To save searches, turn off **Full product details**
 in Settings; the app then shows only the details found in the store listings.
 
 The key is stored only on your device. On desktop you can also set the `SERPAPI_KEY` environment
@@ -128,6 +136,8 @@ smartkharid/
 │       ├── matching.py       # is this listing the same product? (variants, accessories)
 │       ├── scoring.py        # scores, badges and the "why" explanation
 │       ├── details.py        # product details built from listings, merging detail sources
+│       ├── report.py         # side-by-side table rows and the text to share
+│       ├── watchlist.py      # watched products, price history, target price
 │       ├── models.py         # Offer, ProductDetails, Weights, Comparison
 │       ├── formatting.py     # ₹1,23,456 style prices
 │       └── sources/
@@ -159,11 +169,16 @@ others still show results with a warning.
 ## Limitations
 
 - Demo prices, details and reviews are illustrative sample data, not real.
-- Live product details come from SerpApi's Google Immersive Product API, whose response layout is only
-  partly documented. The parser accepts several layouts and falls back to the listing's own details,
-  but it has not yet been checked against a real response.
-- Live data is only as good as Google Shopping's listing: its rating is often the product's overall
-  rating rather than the store's own, and delivery time is not always given.
+- **Seller ratings are not available in live mode.** Google Shopping does not publish them, and names
+  the seller only for some marketplace listings. The app then shows "not shown" instead of guessing.
+- **The delivery company is an estimate in live mode.** Platforms choose the courier after the order is
+  placed, so the app says "Usually Ekart" (Flipkart, Myntra), "Usually Valmo" (Meesho) or "Usually Amazon
+  Transportation Services" (Amazon), and "Not shown" for other stores.
+- Google Shopping does not list every platform for every product; Meesho in particular may be missing.
+- The watchlist is checked only when you open the app and tap "Check prices" (1 search per product in
+  live mode). Automatic background alerts would need a server.
+- Live parsing follows the example replies in SerpApi's documentation and is tested against them, but has
+  not been run with a real API key yet.
 - Product matching uses text rules, so a strangely titled listing can be dropped or kept by mistake.
   The app shows how many listings it ignored.
 - Always confirm the final price on the store before paying.
